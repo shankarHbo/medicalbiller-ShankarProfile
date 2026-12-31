@@ -12,17 +12,111 @@
 <style>
 html,body{height:100%;margin:0;background:#2A1A3E}
 iframe{display:block;width:100%;height:100vh;height:100dvh;border:0}
+/* the clinic's app: waiting and sign-in screen */
+#wait{position:fixed;inset:0;z-index:2;display:flex;align-items:center;background:#2A1A3E;color:#fff;font:17px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif}
+#wait[hidden]{display:none}
+#wait div{box-sizing:border-box;width:100%;max-width:560px;margin:0 auto;padding:32px 24px}
+#wait h1{font-size:clamp(28px,6vw,42px);line-height:1.12;letter-spacing:-.02em;margin:0 0 10px;overflow-wrap:anywhere;text-wrap:balance}
+#wait p{margin:0 0 24px;color:#D9CDE8}
+#wait small{display:block;margin-top:22px;font-size:15px;color:#C6B7DA}
+#wait i{display:block;height:4px;border-radius:4px;background:#4A3563;overflow:hidden}
+#wait i::after{content:"";display:block;height:100%;width:38%;border-radius:4px;background:#E8C27A;animation:go 1.5s ease-in-out infinite}
+@keyframes go{0%{transform:translateX(-110%)}100%{transform:translateX(280%)}}
+@media(prefers-reduced-motion:reduce){#wait i::after{animation:none;width:100%}}
+#wait .b{display:flex;flex-wrap:wrap;gap:12px}
+#wait a,#wait button{font:inherit;font-weight:650;border-radius:10px;padding:12px 20px;border:1px solid #E8C27A;background:#E8C27A;color:#2A1A3E;text-decoration:none;cursor:pointer}
+#wait .g{background:transparent;color:#fff;border-color:#7E6A99}
+#wait a:focus-visible,#wait button:focus-visible{outline:3px solid #fff;outline-offset:3px}
 </style>
 </head>
 <body>
 <iframe id="site" title="ClinicLoom" allow="clipboard-write; fullscreen; autoplay" allowfullscreen></iframe>
+<main id="wait" hidden><div id="say" aria-live="polite"></div></main>
 <noscript><a style="color:#fff" href="https://script.google.com/macros/s/AKfycbx9SyA57XPTlTGVtRw1Umcuj-wWlFdFh75cb4AGf7XHigq3RDj-ALD1Lc3oP5S5JGEk/exec">Open ClinicLoom</a></noscript>
 <script>
-// Your Apps Script web app. Change this only if you make a new deployment.
+// Your website's Apps Script web app. Change this only if you make a new deployment.
 var APP = 'https://script.google.com/macros/s/AKfycbx9SyA57XPTlTGVtRw1Umcuj-wWlFdFh75cb4AGf7XHigq3RDj-ALD1Lc3oP5S5JGEk/exec';
-// Links such as ?go=portal open the customer sign-in page.
-var go = (/[?&]go=([a-z0-9-]{1,110})(&|$)/i.exec(location.search) || [])[1];
-document.getElementById('site').src = APP + (go ? '?go=' + go : '');
+
+/* Two jobs, one page:
+     .../                          your website
+     .../#/clinic-name/tasks       that clinic's app, under its own name
+   New clinics and new apps need no change here. The page asks your website where each app lives. */
+(function () {
+  'use strict';
+  var site = document.getElementById('site'), wait = document.getElementById('wait'), say = document.getElementById('say');
+  var route = /^#\/([a-z0-9-]{1,60})\/([a-z0-9-]{1,40})(\/team|\/in)?\/?(?:\?(.*))?$/i.exec(location.hash);
+  addEventListener('hashchange', function () { if (location.hash !== mine) location.reload(); });
+  var mine = location.hash;
+
+  if (!route) {
+    // Links such as ?go=portal open the customer sign-in page.
+    var go = (/[?&]go=([a-z0-9-]{1,110})(&|$)/i.exec(location.search) || [])[1];
+    site.src = APP + (go ? '?go=' + go : ''); return;
+  }
+
+  var slug = route[1].toLowerCase(), app = route[2].toLowerCase(), back = route[3] === '/in', LINK = /^https:\/\/script\.google\.com\/(?:a\/)?(?:macros\/)?(?:[\w.-]+\/)?(?:macros\/)?s\/[\w-]+\/exec$/;
+  var ICON = { tasks: '2705', crm: '1f465', drug: '1f48a', billing: '1f4ca', leave: '1f4c5' }, NAME = { tasks: 'Task Tracker', crm: 'Lead CRM', drug: 'Drug Stock Manager', billing: 'Billing Dashboard', leave: 'LeaveSync' };
+  var clinic = slug.split('-').map(function (w) { return w.charAt(0).toUpperCase() + w.slice(1); }).join(' '), q = clean(route[4]), url = '', open = false, timer = 0;
+  if (route[3] === '/team') q = 'team=1';
+  function keep(k, v) { try { if (v === undefined) return localStorage.getItem('app:' + k) || ''; localStorage.setItem('app:' + k, v); } catch (e) {} return ''; }
+  function clean(v) { v = String(v || ''); return /^[\w=&%.~+#@:,;!*()\/-]{0,1500}$/.test(v) ? v.replace(/(^|&)(shell|signed)=[^&#]*/g, '') : ''; }
+  function name() { return NAME[app] || 'your app'; }
+  function el(t, x, c) { var e = document.createElement(t); if (x) e.textContent = x; if (c) e.className = c; return e; }
+  function show(h, p, buttons, small) {
+    say.textContent = ''; say.append(el('h1', h), el('p', p));
+    if (!buttons) say.append(el('i'));
+    else { var r = el('p', '', 'b'); buttons.forEach(function (b, i) { var e = el(b.href ? 'a' : 'button', b.t, i ? 'g' : ''); if (b.href) { e.href = b.href; if (b.tab) { e.target = '_blank'; e.rel = 'noopener'; } } else e.onclick = b.f; r.append(e); }); say.append(r); }
+    if (small) say.append(el('small', small)); wait.hidden = false;
+  }
+  function loading() { show(clinic, 'Opening ' + name() + '...'); }
+  function head(t) { document.title = t; var l = document.querySelector('link[rel=icon]'); l.href = 'https://cdn.jsdelivr.net/npm/emoji-datasource-google@15.1.2/img/google/64/' + (ICON[app] || '1f3e5') + '.png'; }
+  function address() { mine = '#/' + slug + '/' + app; if (location.hash !== mine) history.replaceState(null, '', mine); }
+
+  // A web page inside another page can be used to steal clicks, so this one refuses.
+  if (top !== self) { show(clinic, 'Open this app in its own tab.', [{ t: 'Open ' + name(), href: location.href, tab: true }]); return; }
+
+  function load() {
+    open = false; clearTimeout(timer); loading();
+    var h = q.indexOf('#'), a = h < 0 ? q : q.slice(0, h), z = h < 0 ? '' : q.slice(h);
+    site.onload = function () { clearTimeout(timer); timer = setTimeout(stuck, 7000); };   // Google's sign-in page never shows inside another page, so silence means sign in
+    timer = setTimeout(stuck, 45000);
+    site.src = url + '?shell=1' + (a ? '&' + a : '') + z;
+  }
+  function stuck() {
+    if (open) return;
+    if (back || keep('own')) {
+      keep('own', '1');
+      show(clinic, 'This browser does not let Google sign you in on this page.', [{ t: 'Open ' + name(), href: url }, { t: 'Try again', f: function () { load(); } }], 'Chrome or Edge on a computer works best. If you use more than one Google account, sign in with only your clinic account in this browser.');
+    } else show(clinic, 'Sign in with your clinic\u2019s Google account to open ' + name() + '.', [{ t: 'Continue with Google', href: url + '?signed=1' }, { t: 'Try again', f: function () { load(); } }], 'The first time, Google also asks you to allow the app.');
+  }
+
+  addEventListener('message', function (e) {
+    var d = e.data; if (!d || typeof d !== 'object' || !inside(e)) return;
+    if (d.cl === 'hello') {
+      e.source.postMessage({ cl: 'ok' }, e.origin); if (open) return;
+      open = true; back = false; clearTimeout(timer); wait.hidden = true; try { localStorage.removeItem('app:own'); } catch (x) {}
+      if (/^[a-z0-9-]{1,60}$/.test(d.clinic || '')) slug = d.clinic;   // the app knows the clinic from the Google account
+      address(); head(String(d.title || name()).slice(0, 120)); site.title = document.title; site.focus();
+    }
+    if (d.cl === 'go' && open && /^[a-z0-9-]{1,40}$/.test(d.app || '')) { q = clean(d.q); if (d.app === app) load(); else { app = d.app; address(); find(); } }
+  });
+  // Only the app inside this page may talk to it.
+  function inside(e) {
+    if (!/^https:\/\/[a-z0-9-]+\.googleusercontent\.com$/.test(e.origin) && e.origin !== 'https://script.google.com') return false;
+    try { for (var w = e.source, n = 0; w && n < 6; n++, w = w.parent) { if (w === site.contentWindow) return true; if (w === w.parent) return false; } } catch (x) {} return false;
+  }
+
+  function find() {
+    head(clinic + ' \u00b7 ' + name()); loading();
+    var old = keep(app); if (LINK.test(old)) { url = old; load(); }
+    fetch(APP, { method: 'POST', body: JSON.stringify({ shell: app }) }).then(function (r) { return r.json(); }).then(function (r) {
+      if (r.status === 'OK' && LINK.test(r.url)) { NAME[app] = String(r.name || name()).slice(0, 60); keep(app, r.url); if (r.url !== url) { url = r.url; load(); } else if (!open && !wait.querySelector('.b')) loading(); return; }
+      if (r.status === 'None') { url = ''; clearTimeout(timer); site.removeAttribute('src'); show('This link is not right', 'Check the link in your email, or ask your clinic\u2019s app admin.', [{ t: 'Go to our website', href: location.pathname }]); return; }
+      throw 0;
+    }).catch(function () { if (!url) show(clinic, 'The app could not be reached. Check your internet connection.', [{ t: 'Try again', f: find }]); });
+  }
+  find();
+})();
 </script>
 </body>
 </html>
